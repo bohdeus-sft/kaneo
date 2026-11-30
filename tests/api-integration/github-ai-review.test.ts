@@ -2,6 +2,8 @@ import { eq } from "drizzle-orm";
 import { afterEach, expect, it, vi } from "vite-plus/test";
 import db, { schema } from "../../apps/api/src/database";
 import { githubReviewTable } from "../../apps/api/src/database/schema";
+import { requestTaskReview } from "../../apps/api/src/github-integration/controllers/request-task-review";
+import { publishEvent } from "../../apps/api/src/events";
 import { getReviewProvider } from "../../apps/api/src/plugins/github/review/config";
 import { handleReviewEvent } from "../../apps/api/src/plugins/github/review/pull-request-event";
 import { processReview } from "../../apps/api/src/plugins/github/review/worker";
@@ -78,22 +80,25 @@ it("reviews new commits, records actual merge changes, and imports rejected merg
       config: JSON.stringify(binding),
     })
     .returning();
-  await db.insert(schema.externalLinkTable).values([
-    {
-      taskId: task.id,
-      integrationId: integration.id,
-      resourceType: "pull_request",
-      externalId: "5",
-      url: "https://github.com/owner/repo/pull/5",
-    },
-    {
-      taskId: task.id,
-      integrationId: integration.id,
-      resourceType: "issue",
-      externalId: "6",
-      url: "https://github.com/owner/repo/issues/6",
-    },
-  ]);
+  const [prLink] = await db
+    .insert(schema.externalLinkTable)
+    .values([
+      {
+        taskId: task.id,
+        integrationId: integration.id,
+        resourceType: "pull_request",
+        externalId: "5",
+        url: "https://github.com/owner/repo/pull/5",
+      },
+      {
+        taskId: task.id,
+        integrationId: integration.id,
+        resourceType: "issue",
+        externalId: "6",
+        url: "https://github.com/owner/repo/issues/6",
+      },
+    ])
+    .returning();
   const config = getReviewProvider();
   if (!config) throw new Error("Expected a configured review provider");
   const setModel = async (aiReviewModel: string | null) =>
@@ -168,6 +173,17 @@ it("reviews new commits, records actual merge changes, and imports rejected merg
   const reviews = await comments();
   expect(reviews).toHaveLength(1);
   expect(reviews[0].content).toContain("bbbbbbbbbbbb");
+  expect(await requestTaskReview(task.id, prLink.id, workspace.id)).toEqual({
+    alreadyPending: false,
+  });
+  vi.mocked(publishEvent).mockClear();
+  await processReview(config);
+  expect(analyze).toHaveBeenCalledTimes(3);
+  expect(await comments()).toHaveLength(1);
+  expect(publishEvent).toHaveBeenCalledWith(
+    "comment.updated",
+    expect.objectContaining({ taskId: task.id, projectId: project.id }),
+  );
   const revision = "c".repeat(40);
   const merged = {
     number: 5,
@@ -214,7 +230,7 @@ it("reviews new commits, records actual merge changes, and imports rejected merg
       html_url: failed.comment.html_url + "-other",
     },
   });
-  expect(analyze).toHaveBeenCalledTimes(3);
+  expect(analyze).toHaveBeenCalledTimes(4);
   const results = await comments();
   expect(results.map((comment) => comment.externalSource).sort()).toEqual([
     "github-merge-failure",

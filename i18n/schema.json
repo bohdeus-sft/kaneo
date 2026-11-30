@@ -13764,6 +13764,34 @@
 						"durationMinutes",
 						"durationHoursMinutes"
 					]
+				},
+				"aiReview": {
+					"type": "object",
+					"additionalProperties": false,
+					"properties": {
+						"request": {
+							"type": "string"
+						},
+						"requestFor": {
+							"type": "string"
+						},
+						"queued": {
+							"type": "string"
+						},
+						"alreadyPending": {
+							"type": "string"
+						},
+						"error": {
+							"type": "string"
+						}
+					},
+					"required": [
+						"request",
+						"requestFor",
+						"queued",
+						"alreadyPending",
+						"error"
+					]
 				}
 			},
 			"required": [
@@ -13808,7 +13836,8 @@
 				"descriptionLoading",
 				"descriptionLoadError",
 				"board",
-				"timeTracking"
+				"timeTracking",
+				"aiReview"
 			]
 		},
 		"invitations": {

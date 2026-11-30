@@ -29,6 +29,8 @@ import { importIssues } from "./controllers/import-issues";
 import listUserRepositories from "./controllers/list-user-repositories";
 import verifyGithubInstallation from "./controllers/verify-github-installation";
 import { verifyRepositoryOwner } from "./controllers/verify-repository-owner";
+import { requestTaskReview } from "./controllers/request-task-review";
+import { requestTaskReviewRoute } from "./request-task-review-route";
 import {
   createdGithubIntegrationSchema,
   deleteResultSchema,
@@ -259,6 +261,13 @@ const importIssuesRoute = createRoute({
 });
 
 const githubIntegration = apiRouter<BaseVariables & { workspaceId: string }>()
+  .openapi(requestTaskReviewRoute, async (c) => {
+    const { id, linkId } = c.req.valid("param");
+    return c.json(
+      await requestTaskReview(id, linkId, c.get("workspaceId")),
+      202,
+    );
+  })
   .openapi(getAppInfoRoute, async (c) => {
     const account = await db.query.accountTable.findFirst({
       where: and(

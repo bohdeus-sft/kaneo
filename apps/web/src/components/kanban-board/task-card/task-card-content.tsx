@@ -2,6 +2,7 @@ import { Trash2Icon } from "lucide-react";
 import { memo, type TouchEvent, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { TaskPullRequests } from "@/components/task/task-pull-requests";
+import { TaskReviewActions } from "@/components/task/task-review-actions";
 import { TaskRecurrenceBadge } from "@/components/task/task-recurrence-badge";
 import {
   AlertDialog,
@@ -194,6 +195,18 @@ function TaskCardContent({
             >
               {task.title}
             </div>
+
+            {task.status === "in-review" &&
+              task.externalLinks?.some(
+                (link) => link.resourceType === "pull_request",
+              ) && (
+                <TaskReviewActions
+                  className="mt-2.5"
+                  taskId={task.id}
+                  projectId={task.projectId}
+                  externalLinks={task.externalLinks}
+                />
+              )}
 
             {!taskIsCompleted && (
               <div className="mt-2.5 flex flex-wrap items-center gap-1 empty:hidden">

@@ -3862,6 +3862,13 @@
 			"durationSeconds": "{{seconds, number}} Sek.",
 			"durationMinutes": "{{minutes, number}} Min.",
 			"durationHoursMinutes": "{{hours, number}} Std. {{minutes, number}} Min."
+		},
+		"aiReview": {
+			"alreadyPending": "AI review is already queued or running.",
+			"error": "Could not request AI review. Check the GitHub link, review settings, and AI provider configuration.",
+			"queued": "AI review queued. The result will appear in task activity.",
+			"request": "Request review again",
+			"requestFor": "Request AI review again for PR #{{number}}"
 		}
 	},
 	"invitations": {

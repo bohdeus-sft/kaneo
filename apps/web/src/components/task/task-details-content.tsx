@@ -15,6 +15,7 @@ import TaskRelations from "./task-relations";
 import TaskSubtasks from "./task-subtasks";
 import TaskTitle from "./task-title";
 import { TaskTimeTracking } from "./task-time-tracking";
+import { TaskReviewActions } from "./task-review-actions";
 
 type TaskDetailsContentProps = {
   taskId: string | undefined;
@@ -84,6 +85,14 @@ export default function TaskDetailsContent({
       </div>
 
       {properties}
+
+      {task?.status === "in-review" && (
+        <TaskReviewActions
+          taskId={taskId}
+          projectId={projectId}
+          externalLinks={externalLinks}
+        />
+      )}
 
       <TaskDescription taskId={taskId} />
 

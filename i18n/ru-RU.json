@@ -3354,6 +3354,13 @@
 		"movedFromOtherProject": "moved task from another project to \"{{to}}\""
 	},
 	"tasks": {
+		"aiReview": {
+			"request": "Заказать review повторно",
+			"requestFor": "Повторно заказать AI review для PR #{{number}}",
+			"queued": "AI review добавлено в очередь. Результат появится в активности задачи.",
+			"alreadyPending": "AI review уже в очереди или выполняется.",
+			"error": "Не удалось заказать AI review. Проверьте связь с GitHub, настройки review и AI-провайдера."
+		},
 		"dateFilter": {
 			"startDate": "Дата начала",
 			"noDate": "Без даты",
