@@ -196,7 +196,8 @@ function TaskCardContent({
               {task.title}
             </div>
 
-            {task.status === "in-review" &&
+            {(task.status === "in-review" ||
+              task.status === "ready-to-merge") &&
               task.externalLinks?.some(
                 (link) => link.resourceType === "pull_request",
               ) && (
@@ -205,6 +206,7 @@ function TaskCardContent({
                   taskId={task.id}
                   projectId={task.projectId}
                   externalLinks={task.externalLinks}
+                  mergeCheck={task.status === "ready-to-merge"}
                 />
               )}
 

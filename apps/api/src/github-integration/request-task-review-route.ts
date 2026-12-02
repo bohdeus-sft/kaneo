@@ -10,7 +10,7 @@ export const requestTaskReviewRoute = createRoute({
   tags: ["GitHub"],
   summary: "Request another AI review for a task's linked pull request",
   description:
-    "Queue the current head of an open GitHub pull request for a task in review. Completed reviews can be requested again; pending reviews are reused. Requires task:update and a configured AI review model and provider. Results update the task activity through the existing review worker.",
+    "Queue the current head of an open GitHub pull request. Tasks in In Review get a code review and tasks in Ready to Merge get a read-only merge conflict check. Completed checks can be requested again and pending checks are reused. Requires task:update and a configured AI review model and provider. Results update task activity.",
   middleware: [
     workspaceAccess.fromTask(),
     requireWorkspacePermission({ task: ["update"] }),
@@ -33,7 +33,7 @@ export const requestTaskReviewRoute = createRoute({
     ),
     404: errorResponse("Task or active GitHub pull request link not found"),
     409: errorResponse(
-      "Task is not in review, pull request is closed, or integration changed or has AI review disabled",
+      "Task is outside In Review and Ready to Merge, the pull request is closed, or the integration changed or has AI review disabled",
     ),
     502: errorResponse("Could not read the pull request from GitHub"),
     503: errorResponse("AI review provider is not configured"),

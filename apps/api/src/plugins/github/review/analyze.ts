@@ -49,6 +49,15 @@ export async function analyzeReview(
   config: ReviewProvider & { model: string },
   input: string,
 ) {
+  return analyzeStructuredReview(config, input, instructions, output);
+}
+
+export async function analyzeStructuredReview<Schema extends z.ZodType>(
+  config: ReviewProvider & { model: string },
+  input: string,
+  instructions: string,
+  output: Schema,
+): Promise<z.output<Schema>> {
   const { $schema: _, ...schema } = z.toJSONSchema(output);
   const openai = config.provider === "openai";
   const endpoint = openai

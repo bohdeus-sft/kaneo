@@ -1,9 +1,20 @@
 import type { getVerifiedInstallationOctokit } from "../utils/github-app";
 import type { ReviewJob } from "./queue";
 
-type GitHubClient = Awaited<ReturnType<typeof getVerifiedInstallationOctokit>>;
-type File = {
+export type GitHubClient = Awaited<
+  ReturnType<typeof getVerifiedInstallationOctokit>
+>;
+export type ReviewPull = Awaited<
+  ReturnType<GitHubClient["rest"]["pulls"]["get"]>
+>["data"];
+export type ReviewRepository = {
+  owner: string;
+  repo: string;
+  pull_number: number;
+};
+export type ReviewFile = {
   filename: string;
+  previous_filename?: string;
   status: string;
   patch?: string;
   changes: number;
@@ -12,19 +23,30 @@ const contextBudget = 90_000;
 const privatePath =
   /(?:^|\/)(?:\.env(?:\.|$)|id_(?:rsa|ed25519)$)|\.(?:pem|key|p12|pfx)$/i;
 
-function redactPrivateKeys(text: string) {
+export function redactPrivateKeys(text: string) {
   return text.replace(
     /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|$)/g,
     "[private key removed]",
   );
 }
 
-export function buildDiffContext(files: File[], description: string | null) {
+export function isPrivateReviewFile(file: ReviewFile) {
+  return (
+    privatePath.test(file.filename) ||
+    (file.previous_filename !== undefined &&
+      privatePath.test(file.previous_filename))
+  );
+}
+
+export function buildDiffContext(
+  files: ReviewFile[],
+  description: string | null,
+) {
   let remaining = contextBudget;
   const changes = [];
   let incomplete = (description?.length ?? 0) > 16_000 || files.length === 0;
   for (const file of files.slice(0, 300)) {
-    if (privatePath.test(file.filename)) {
+    if (isPrivateReviewFile(file)) {
       incomplete = true;
       continue;
     }
@@ -45,8 +67,8 @@ export function buildDiffContext(files: File[], description: string | null) {
 
 export async function readReviewContext(
   github: GitHubClient,
-  repository: { owner: string; repo: string; pull_number: number },
-  job: ReviewJob,
+  repository: ReviewRepository,
+  job: Pick<ReviewJob, "revision"> & { kind: "pull_request" | "merge" },
 ) {
   const getPull = async () => (await github.rest.pulls.get(repository)).data;
   const pull = await getPull();

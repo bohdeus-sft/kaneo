@@ -7,11 +7,13 @@ import { TaskReviewButton } from "./task-review-button";
 export function TaskReviewActions({
   taskId,
   projectId,
+  mergeCheck,
   externalLinks,
   className,
 }: {
   taskId: string;
   projectId: string;
+  mergeCheck?: boolean;
   className?: string;
   externalLinks:
     | (Pick<
@@ -50,6 +52,7 @@ export function TaskReviewActions({
           taskId={taskId}
           linkId={link.id}
           number={link.externalId}
+          mergeCheck={mergeCheck}
         />
       ))}
     </div>

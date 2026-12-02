@@ -86,11 +86,12 @@ export default function TaskDetailsContent({
 
       {properties}
 
-      {task?.status === "in-review" && (
+      {(task?.status === "in-review" || task?.status === "ready-to-merge") && (
         <TaskReviewActions
           taskId={taskId}
           projectId={projectId}
           externalLinks={externalLinks}
+          mergeCheck={task.status === "ready-to-merge"}
         />
       )}
 

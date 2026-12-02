@@ -9,10 +9,12 @@ export function TaskReviewButton({
   taskId,
   linkId,
   number,
+  mergeCheck,
 }: {
   taskId: string;
   linkId: string;
   number: string;
+  mergeCheck?: boolean;
 }) {
   const { t } = useTranslation();
   const { mutateAsync, isPending } = useRequestTaskReview(taskId, linkId);
@@ -38,14 +40,21 @@ export function TaskReviewButton({
       size="xs"
       variant="outline"
       loading={isPending}
-      aria-label={t("tasks:aiReview.requestFor", { number })}
+      aria-label={
+        mergeCheck
+          ? t("tasks:aiReview.requestMergeFor", { number })
+          : t("tasks:aiReview.requestFor", { number })
+      }
       onClick={(event) => {
         event.stopPropagation();
         void request();
       }}
     >
       <RotateCwIcon aria-hidden="true" />
-      {t("tasks:aiReview.request")} #{number}
+      {mergeCheck
+        ? t("tasks:aiReview.requestMerge")
+        : t("tasks:aiReview.request")}{" "}
+      #{number}
     </Button>
   );
 }

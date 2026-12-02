@@ -1,10 +1,9 @@
-import { and, eq, isNotNull } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { HTTPException } from "hono/http-exception";
 import { safeParse } from "valibot";
 import db from "../../database";
 import {
   externalLinkTable,
-  githubReviewTable,
   integrationTable,
   projectTable,
   taskTable,
@@ -15,6 +14,10 @@ import {
   hasVerifiedGitHubBinding,
 } from "../../plugins/github/config";
 import { getReviewProvider } from "../../plugins/github/review/config";
+import {
+  enqueueReview,
+  mergeReviewStatus,
+} from "../../plugins/github/review/queue";
 import { withIntegrationLink } from "../../plugins/github/services/with-integration-link";
 import { getVerifiedInstallationOctokit } from "../../plugins/github/utils/github-app";
 
@@ -57,10 +60,12 @@ export async function requestTaskReview(
       message: "Active GitHub pull request link not found",
     });
   const { link, integration } = target;
-  if (target.status !== "in-review")
+  const { status } = target;
+  if (status !== "in-review" && status !== mergeReviewStatus)
     throw new HTTPException(409, {
-      message: "The task must be in review to request an AI review",
+      message: "The task must be In Review or Ready to Merge",
     });
+  const kind = status === mergeReviewStatus ? "merge_check" : "pull_request";
   const parsed = safeParse(githubConfigSchema, JSON.parse(integration.config));
   if (
     !parsed.success ||
@@ -103,27 +108,18 @@ export async function requestTaskReview(
         where: eq(taskTable.id, id),
         columns: { status: true },
       });
-      if (task?.status !== "in-review")
+      if (task?.status !== status)
         throw new HTTPException(409, {
-          message: "The task must be in review to request an AI review",
+          message:
+            "The task status changed; refresh before requesting a review",
         });
-      // A fresh job ID prevents a delayed claim from an earlier run from
-      // matching after the attempt counter starts again. The link is locked.
-      await database
-        .delete(githubReviewTable)
-        .where(
-          and(
-            eq(githubReviewTable.linkId, linkId),
-            eq(githubReviewTable.kind, "pull_request"),
-            eq(githubReviewTable.revision, revision),
-            isNotNull(githubReviewTable.completedAt),
-          ),
-        );
-      const [queued] = await database
-        .insert(githubReviewTable)
-        .values({ linkId, kind: "pull_request", revision })
-        .onConflictDoNothing()
-        .returning({ id: githubReviewTable.id });
+      const queued = await enqueueReview(
+        database,
+        linkId,
+        kind,
+        revision,
+        true,
+      );
       return { alreadyPending: !queued };
     },
     { type: "github", config: integration.config },

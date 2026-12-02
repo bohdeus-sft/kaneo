@@ -14,7 +14,13 @@ import { getVerifiedInstallationOctokit } from "../utils/github-app";
 import { analyzeReview, formatReview } from "./analyze";
 import { getReviewProvider, type ReviewProvider } from "./config";
 import { buildDiffContext, readReviewContext } from "./context";
-import { claimReview, currentClaim, MAX_REVIEW_ATTEMPTS } from "./queue";
+import { reviewMergeability } from "./merge-check";
+import {
+  claimReview,
+  currentClaim,
+  MAX_REVIEW_ATTEMPTS,
+  mergeReviewStatus,
+} from "./queue";
 import { saveReviewReport } from "./report";
 
 export async function processReview(config: ReviewProvider) {
@@ -26,6 +32,7 @@ export async function processReview(config: ReviewProvider) {
       integration: integrationTable,
       taskTitle: taskTable.title,
       taskDescription: taskTable.description,
+      taskStatus: taskTable.status,
     })
     .from(externalLinkTable)
     .innerJoin(
@@ -65,50 +72,78 @@ export async function processReview(config: ReviewProvider) {
   const model = configuration.aiReviewModel;
   if (!model) return complete();
 
-  const heading =
-    job.kind === "merge"
-      ? "ИИ-проверка после слияния"
-      : "ИИ-проверка pull request";
+  const isMergeCheck = job.kind === "merge_check";
+  if (isMergeCheck && target.taskStatus !== mergeReviewStatus)
+    return complete();
+  const reportType = {
+    merge: {
+      heading: "ИИ-проверка после слияния",
+      source: "github-merge-review",
+    },
+    pull_request: {
+      heading: "ИИ-проверка pull request",
+      source: "github-pr-review",
+    },
+    merge_check: {
+      heading: "Проверка конфликтов слияния",
+      source: "github-merge-check",
+    },
+  }[job.kind];
+  const repository = { owner, repo, pull_number: Number(link.externalId) };
   let report: string;
   try {
     if (job.attempts > MAX_REVIEW_ATTEMPTS)
       throw new Error("Review attempts exhausted");
     const github = await getVerifiedInstallationOctokit(configuration, true);
-    const context = await readReviewContext(
-      github,
-      { owner, repo, pull_number: Number(link.externalId) },
-      job,
-    );
-    if (!context) return complete();
-    const diff = buildDiffContext(context.files, target.taskDescription);
-    const incomplete = diff.incomplete || context.incomplete;
-    const result = await analyzeReview(
-      { ...config, model },
-      JSON.stringify({
-        phase: job.kind,
-        task: { title: target.taskTitle, description: diff.description },
-        pullRequest: {
-          title: context.pull.title,
-          targetBranch: context.pull.base.ref,
-          revision: job.revision,
-        },
-        scope: context.scope,
-        incomplete,
-        changes: diff.changes,
-        mergedFiles:
-          "surroundingCode" in context ? context.surroundingCode : undefined,
-      }),
-    );
-    if (!(await context.stillCurrent())) return complete();
-    report = [
-      job.kind === "merge"
-        ? `GitHub выполнил слияние PR с веткой **${context.pull.base.ref}**.`
-        : "",
-      incomplete ? `Проверка охватывает часть изменений. ${context.scope}` : "",
-      formatReview(result),
-    ]
-      .filter(Boolean)
-      .join("\n\n");
+    if (job.kind === "merge_check") {
+      const result = await reviewMergeability(
+        github,
+        repository,
+        job.revision,
+        { ...config, model },
+        { title: target.taskTitle, description: target.taskDescription },
+        job.attempts === MAX_REVIEW_ATTEMPTS,
+      );
+      if (!result) return complete();
+      report = result;
+    } else {
+      const context = await readReviewContext(github, repository, {
+        kind: job.kind,
+        revision: job.revision,
+      });
+      if (!context) return complete();
+      const diff = buildDiffContext(context.files, target.taskDescription);
+      const incomplete = diff.incomplete || context.incomplete;
+      const result = await analyzeReview(
+        { ...config, model },
+        JSON.stringify({
+          phase: job.kind,
+          task: { title: target.taskTitle, description: diff.description },
+          pullRequest: {
+            title: context.pull.title,
+            targetBranch: context.pull.base.ref,
+            revision: job.revision,
+          },
+          scope: context.scope,
+          incomplete,
+          changes: diff.changes,
+          mergedFiles:
+            "surroundingCode" in context ? context.surroundingCode : undefined,
+        }),
+      );
+      if (!(await context.stillCurrent())) return complete();
+      report = [
+        job.kind === "merge"
+          ? `GitHub выполнил слияние PR с веткой **${context.pull.base.ref}**.`
+          : "",
+        incomplete
+          ? `Проверка охватывает часть изменений. ${context.scope}`
+          : "",
+        formatReview(result),
+      ]
+        .filter(Boolean)
+        .join("\n\n");
+    }
   } catch {
     if (job.attempts < MAX_REVIEW_ATTEMPTS) {
       await db
@@ -117,10 +152,14 @@ export async function processReview(config: ReviewProvider) {
         .where(currentClaim(job));
       return;
     }
-    report =
-      job.kind === "merge"
-        ? "GitHub подтвердил слияние. Не удалось завершить ИИ-проверку. Проверьте изменения после слияния и затронутые участки кода."
-        : "Не удалось завершить ИИ-проверку. Сверьте изменения в PR с требованиями задачи.";
+    report = {
+      merge:
+        "GitHub подтвердил слияние. Не удалось завершить ИИ-проверку. Проверьте изменения после слияния и затронутые участки кода.",
+      pull_request:
+        "Не удалось завершить ИИ-проверку. Сверьте изменения в PR с требованиями задачи.",
+      merge_check:
+        "Не удалось подтвердить актуальное состояние слияния. Проверьте статус PR в GitHub.",
+    }[job.kind];
   }
 
   const saved = await withIntegrationLink(
@@ -134,13 +173,20 @@ export async function processReview(config: ReviewProvider) {
         .returning({ id: githubReviewTable.id });
       if (!claimed) return true;
 
+      if (isMergeCheck) {
+        const task = await database.query.taskTable.findFirst({
+          where: eq(taskTable.id, link.taskId),
+          columns: { status: true },
+        });
+        if (task?.status !== mergeReviewStatus) return true;
+      }
+
       await saveReviewReport(database, afterCommit, {
         taskId: link.taskId,
         projectId: integration.projectId,
-        source:
-          job.kind === "merge" ? "github-merge-review" : "github-pr-review",
+        source: reportType.source,
         url: link.url,
-        content: `**${heading}** · \`${job.revision.slice(0, 12)}\`\n\n${report}`,
+        content: `**${reportType.heading}** · \`${job.revision.slice(0, 12)}\`\n\n${report}`,
       });
       return true;
     },

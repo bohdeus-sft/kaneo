@@ -13775,6 +13775,12 @@
 						"requestFor": {
 							"type": "string"
 						},
+						"requestMerge": {
+							"type": "string"
+						},
+						"requestMergeFor": {
+							"type": "string"
+						},
 						"queued": {
 							"type": "string"
 						},
@@ -13788,6 +13794,8 @@
 					"required": [
 						"request",
 						"requestFor",
+						"requestMerge",
+						"requestMergeFor",
 						"queued",
 						"alreadyPending",
 						"error"

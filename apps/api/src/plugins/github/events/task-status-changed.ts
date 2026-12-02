@@ -6,6 +6,7 @@ import { resolveIssueStateChange } from "../../sync/issue-state-change";
 import type { PluginContext, TaskStatusChangedEvent } from "../../types";
 import { type GitHubConfig, hasVerifiedGitHubBinding } from "../config";
 import { findExternalLinksByTask } from "../services/link-manager";
+import { queueTaskMergeChecks } from "../review/task-ready-for-merge";
 import {
   getGithubApp,
   getVerifiedInstallationOctokit,
@@ -17,6 +18,9 @@ export async function handleTaskStatusChanged(
   event: TaskStatusChangedEvent,
   context: PluginContext,
 ): Promise<void> {
+  await queueTaskMergeChecks(event, context).catch(() => {
+    console.error("Failed to queue the GitHub merge check");
+  });
   if (
     !(await canSyncTask(
       event.taskId,

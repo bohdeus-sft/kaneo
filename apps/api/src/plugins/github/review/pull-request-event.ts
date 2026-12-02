@@ -3,7 +3,7 @@ import { findExternalLink } from "../services/link-manager";
 import { findAllIntegrationsByRepo } from "../services/task-service";
 import { withIntegrationLink } from "../services/with-integration-link";
 import { getReviewProvider } from "./config";
-import { enqueueReview, type ReviewJob } from "./queue";
+import { enqueueReview, mergeReviewStatus, type ReviewJob } from "./queue";
 
 type ReviewEvent = {
   installation?: { id: number };
@@ -19,7 +19,7 @@ type ReviewEvent = {
 
 export async function handleReviewEvent(
   payload: ReviewEvent,
-  kind: ReviewJob["kind"],
+  kind: Exclude<ReviewJob["kind"], "merge_check">,
   linkPullRequest?: () => Promise<void>,
 ) {
   const { pull_request: pull } = payload;
@@ -60,7 +60,18 @@ export async function handleReviewEvent(
   await withIntegrationLink(
     link,
     integration,
-    (database) => enqueueReview(database, link.id, kind, revision),
+    async (database) => {
+      await enqueueReview(database, link.id, kind, revision);
+      if (kind !== "pull_request") return;
+      const task = await database.query.taskTable.findFirst({
+        where: eq(taskTable.id, link.taskId),
+        columns: { status: true },
+      });
+      if (task?.status === mergeReviewStatus)
+        await enqueueReview(database, link.id, "merge_check", revision);
+    },
     { type: "github", config: integration.config },
   );
 }
+import { eq } from "drizzle-orm";
+import { taskTable } from "../../../database/schema";

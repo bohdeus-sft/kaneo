@@ -1,9 +1,10 @@
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { afterEach, expect, it, vi } from "vite-plus/test";
 import db, { schema } from "../../apps/api/src/database";
 import { githubReviewTable } from "../../apps/api/src/database/schema";
 import { requestTaskReview } from "../../apps/api/src/github-integration/controllers/request-task-review";
 import { publishEvent } from "../../apps/api/src/events";
+import { handleTaskStatusChanged } from "../../apps/api/src/plugins/github/events/task-status-changed";
 import { getReviewProvider } from "../../apps/api/src/plugins/github/review/config";
 import { handleReviewEvent } from "../../apps/api/src/plugins/github/review/pull-request-event";
 import { processReview } from "../../apps/api/src/plugins/github/review/worker";
@@ -25,6 +26,7 @@ vi.mock("../../apps/api/src/events", () => ({
   publishEvent: vi.fn(async () => {}),
 }));
 vi.mock("../../apps/api/src/plugins/github/utils/github-app", () => ({
+  getGithubApp: () => null,
   getVerifiedInstallationOctokit: async () => ({
     paginate: api.files,
     rest: {
@@ -238,4 +240,210 @@ it("reviews new commits, records actual merge changes, and imports rejected merg
     "github-pr-review",
   ]);
   expect(await db.select().from(githubReviewTable)).toHaveLength(3);
+});
+
+it("reports conflicts from both branches on Ready to Merge and refreshes the report on a new head", async () => {
+  await resetTestDatabase();
+  vi.stubEnv("KANEO_AI_REVIEW_PROVIDER", "openai");
+  vi.stubEnv("OPENAI_API_KEY", "test-key");
+  const { user, workspace } = await createWorkspaceMember();
+  const { project } = await createProjectFixture({ workspaceId: workspace.id });
+  const [task] = await db
+    .insert(schema.taskTable)
+    .values({
+      projectId: project.id,
+      title: "Test task",
+      number: 1,
+      status: "ready-to-merge",
+    })
+    .returning();
+  const source = {
+    repository: { id: 20, name: "repo", owner: { login: "owner" } },
+    installation: { id: 10 },
+  };
+  const binding = {
+    repositoryId: 20,
+    repositoryOwner: "owner",
+    repositoryName: "repo",
+    installationId: 10,
+    verifiedGithubAccountId: "1",
+    verifiedByUserId: user.id,
+    aiReviewModel: "project-model",
+  };
+  const [integration] = await db
+    .insert(schema.integrationTable)
+    .values({
+      projectId: project.id,
+      type: "github",
+      config: JSON.stringify(binding, null, 2),
+    })
+    .returning();
+  await db.insert(schema.externalLinkTable).values({
+    taskId: task.id,
+    integrationId: integration.id,
+    resourceType: "pull_request",
+    externalId: "5",
+    url: "https://github.com/owner/repo/pull/5",
+  });
+  const config = getReviewProvider();
+  if (!config) throw new Error("Expected a configured review provider");
+
+  const ancestor = "a".repeat(40);
+  const pull = {
+    number: 5,
+    state: "open",
+    mergeable: false,
+    head: { sha: "b".repeat(40), ref: "feature" },
+    base: { sha: "c".repeat(40), ref: "stage" },
+    changed_files: 2,
+  };
+  api.pull.mockResolvedValue({ data: pull });
+  const baseFile = {
+    filename: "app.ts",
+    status: "modified",
+    changes: 2,
+    patch:
+      "@@ -7 +7 @@\n-return value;\n-return stale;\n+return localize(value);",
+  };
+  const headFile = {
+    ...baseFile,
+    patch: "@@ -7 +7 @@\n-return value;\n+return formatTime(value);",
+  };
+  const notesFile = {
+    filename: "notes.md",
+    status: "modified",
+    changes: 1,
+  };
+  api.compare.mockImplementation(async ({ basehead }) => ({
+    data: {
+      merge_base_commit: { sha: ancestor },
+      files:
+        basehead === `${ancestor}...${pull.base.sha}`
+          ? [baseFile, { ...notesFile, patch: "@@ -1,0 +2 @@\n+Base notes" }]
+          : [headFile, { ...notesFile, patch: "@@ -1,0 +2 @@\n+Head notes" }],
+    },
+  }));
+  const analyze = vi.fn(async (_url: string, options: RequestInit) => {
+    const body = JSON.parse(String(options.body));
+    const input = JSON.parse(body.input);
+    const finding = {
+      files: ["app.ts"],
+      cause: "Обе ветки изменили форматирование даты",
+      impact: "Дата может потерять локализацию",
+      fix: "Передать локаль и часовой пояс в formatTime",
+      verification: "Проверить формат даты в двух локалях",
+    };
+    if (input.candidates) {
+      expect(input.candidates).toEqual([
+        {
+          base: expect.objectContaining({ patch: baseFile.patch }),
+          head: expect.objectContaining({ patch: headFile.patch }),
+          overlap: true,
+        },
+        {
+          base: expect.objectContaining({ path: notesFile.filename }),
+          head: expect.objectContaining({ path: notesFile.filename }),
+          overlap: true,
+        },
+      ]);
+    }
+    return Response.json({
+      output: [
+        {
+          type: "message",
+          content: [
+            {
+              type: "output_text",
+              text: JSON.stringify(
+                input.candidates
+                  ? {
+                      technical: [
+                        {
+                          files: [notesFile.filename],
+                          cause:
+                            "Обе ветки добавили записи под одним заголовком",
+                          impact: "При выборе одной стороны пропадёт запись",
+                          fix: "Сохранить обе записи",
+                          verification: "Проверить порядок записей в журнале",
+                        },
+                      ],
+                      logical: [finding, { ...finding, files: ["unseen.ts"] }],
+                      limitations: "",
+                    }
+                  : {
+                      verdict: "no_findings",
+                      summary: "review",
+                      requirements: [],
+                      findings: [],
+                    },
+              ),
+            },
+          ],
+        },
+      ],
+    });
+  });
+  vi.stubGlobal("fetch", analyze);
+  await handleTaskStatusChanged(
+    {
+      taskId: task.id,
+      projectId: project.id,
+      userId: user.id,
+      title: task.title,
+      oldStatus: "in-review",
+      newStatus: "ready-to-merge",
+    },
+    {
+      integrationId: integration.id,
+      projectId: project.id,
+      config: binding,
+    },
+  );
+  await processReview(config);
+  const report = () =>
+    db.query.activityTable.findFirst({
+      where: eq(schema.activityTable.externalSource, "github-merge-check"),
+    });
+  const blocked = await report();
+  expect(blocked?.content).toContain("Слияние заблокировано конфликтами");
+  expect(blocked?.content).toContain("Минорные технические конфликты");
+  expect(blocked?.content).toContain("Значительные логические конфликты");
+  expect(blocked?.content).toContain("Сохранить обе записи");
+  expect(blocked?.content).toContain("Передать локаль и часовой пояс");
+  expect(blocked?.content).not.toContain("unseen.ts");
+  expect(analyze).toHaveBeenCalledTimes(1);
+  expect(publishEvent).toHaveBeenCalledWith(
+    "comment.updated",
+    expect.objectContaining({ taskId: task.id, projectId: project.id }),
+  );
+
+  const updated = {
+    ...pull,
+    head: { ...pull.head, sha: "d".repeat(40) },
+    mergeable: true,
+  };
+  api.pull.mockResolvedValue({ data: { ...updated, mergeable: null } });
+  await handleReviewEvent({ ...source, pull_request: updated }, "pull_request");
+  await processReview(config);
+  await processReview(config);
+  expect((await report())?.content).toBe(blocked?.content);
+
+  api.pull.mockResolvedValue({ data: updated });
+  await db
+    .update(githubReviewTable)
+    .set({ nextAttemptAt: new Date() })
+    .where(
+      and(
+        eq(githubReviewTable.kind, "merge_check"),
+        eq(githubReviewTable.revision, updated.head.sha),
+      ),
+    );
+  await processReview(config);
+  expect(await report()).toEqual(
+    expect.objectContaining({
+      id: blocked?.id,
+      content: expect.stringContaining("не обнаружил конфликтов"),
+    }),
+  );
+  expect(analyze).toHaveBeenCalledTimes(2);
 });

@@ -3356,6 +3356,8 @@
 		"aiReview": {
 			"request": "Замовити review повторно",
 			"requestFor": "Повторно замовити AI review для PR #{{number}}",
+			"requestMerge": "Повторно перевірити конфлікти злиття",
+			"requestMergeFor": "Повторно перевірити конфлікти злиття для PR #{{number}}",
 			"queued": "AI review додано в чергу. Результат з’явиться в активності таски.",
 			"alreadyPending": "AI review уже в черзі або виконується.",
 			"error": "Не вдалося замовити AI review. Перевірте прив’язку до GitHub, налаштування review та AI-провайдера."

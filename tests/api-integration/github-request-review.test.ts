@@ -140,6 +140,54 @@ it("enforces authentication, workspace permissions, and the task's own PR bindin
   expect(await db.select().from(githubReviewTable)).toHaveLength(0);
 });
 
+it("requests a merge check for the latest head and reuses an automatic check already queued", async () => {
+  const { task, link, request } = await fixture();
+  const revision = "b".repeat(40);
+  await db
+    .update(schema.taskTable)
+    .set({ status: "ready-to-merge" })
+    .where(eq(schema.taskTable.id, task.id));
+  await db.insert(githubReviewTable).values([
+    {
+      linkId: link.id,
+      kind: "merge_check",
+      revision: "a".repeat(40),
+      completedAt: new Date(),
+    },
+    { linkId: link.id, kind: "merge_check", revision },
+  ]);
+  github.pull.mockResolvedValue({
+    data: { state: "open", head: { sha: revision } },
+  });
+
+  const pending = await request();
+  expect(pending.status).toBe(202);
+  expect(await pending.json()).toEqual({ alreadyPending: true });
+  const automatic = await claimReview();
+  if (!automatic) throw new Error("Expected the automatic check");
+  expect(automatic).toMatchObject({
+    linkId: link.id,
+    kind: "merge_check",
+    revision,
+  });
+  await db
+    .update(githubReviewTable)
+    .set({ completedAt: new Date() })
+    .where(eq(githubReviewTable.id, automatic.id));
+
+  const repeated = await request();
+  expect(repeated.status).toBe(202);
+  expect(await repeated.json()).toEqual({ alreadyPending: false });
+  const manual = await claimReview();
+  expect(manual).toMatchObject({
+    linkId: link.id,
+    kind: "merge_check",
+    revision,
+  });
+  expect(manual?.id).not.toBe(automatic.id);
+  expect(await db.select().from(githubReviewTable)).toHaveLength(2);
+});
+
 it("rejects tasks outside review, closed PRs, disabled reviews, and missing providers", async () => {
   const { task, integration, request } = await fixture();
   await db

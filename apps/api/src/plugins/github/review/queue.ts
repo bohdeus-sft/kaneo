@@ -1,22 +1,39 @@
-import { and, asc, eq, isNull, lte, sql } from "drizzle-orm";
+import { and, asc, eq, isNotNull, isNull, lte, sql } from "drizzle-orm";
 import db from "../../../database";
 import { githubReviewTable } from "../../../database/schema";
 import type { IntegrationDatabase } from "../services/integration-task-scope";
 
 export type ReviewJob = typeof githubReviewTable.$inferSelect;
 export const MAX_REVIEW_ATTEMPTS = 3;
+export const mergeReviewStatus = "ready-to-merge";
 
 export async function enqueueReview(
   database: IntegrationDatabase,
   linkId: string,
   kind: ReviewJob["kind"],
   revision: string,
+  repeatCompleted = false,
 ) {
-  if (!/^[0-9a-f]{40}$/i.test(revision)) return;
-  await database
+  if (!/^[0-9a-f]{40}$/i.test(revision)) return false;
+  if (repeatCompleted) {
+    // Callers hold the link lock. A new job ID invalidates any old claims.
+    await database
+      .delete(githubReviewTable)
+      .where(
+        and(
+          eq(githubReviewTable.linkId, linkId),
+          eq(githubReviewTable.kind, kind),
+          eq(githubReviewTable.revision, revision),
+          isNotNull(githubReviewTable.completedAt),
+        ),
+      );
+  }
+  const [queued] = await database
     .insert(githubReviewTable)
     .values({ linkId, kind, revision })
-    .onConflictDoNothing();
+    .onConflictDoNothing()
+    .returning({ id: githubReviewTable.id });
+  return Boolean(queued);
 }
 
 export async function claimReview() {

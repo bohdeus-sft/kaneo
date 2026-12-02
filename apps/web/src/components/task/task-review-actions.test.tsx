@@ -48,7 +48,7 @@ const link: ExternalLink = {
   title: null,
   metadata: null,
 };
-function show(links = [link], parentClick = vi.fn()) {
+function show(links = [link], parentClick = vi.fn(), mergeCheck = false) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
@@ -59,6 +59,7 @@ function show(links = [link], parentClick = vi.fn()) {
           taskId="task"
           projectId="project"
           externalLinks={links}
+          mergeCheck={mergeCheck}
         />
       </div>
     </QueryClientProvider>,
@@ -102,6 +103,20 @@ it("reports an already pending review", async () => {
   fireEvent.click(screen.getByRole("button"));
   await waitFor(() =>
     expect(mocks.success).toHaveBeenCalledWith("tasks:aiReview.alreadyPending"),
+  );
+});
+
+it("offers a merge conflict recheck for the linked PR", async () => {
+  mocks.request.mockResolvedValue({ alreadyPending: false });
+  show([link], vi.fn(), true);
+  fireEvent.click(
+    screen.getByRole("button", { name: "tasks:aiReview.requestMergeFor" }),
+  );
+  await waitFor(() =>
+    expect(mocks.request).toHaveBeenCalledExactlyOnceWith("task", "pr"),
+  );
+  expect(screen.getByRole("button")).toHaveTextContent(
+    "tasks:aiReview.requestMerge #5",
   );
 });
 

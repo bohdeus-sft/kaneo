@@ -1326,7 +1326,9 @@ export const githubReviewTable = pgTable(
     linkId: text("link_id")
       .notNull()
       .references(() => externalLinkTable.id, { onDelete: "cascade" }),
-    kind: text("kind").$type<"pull_request" | "merge">().notNull(),
+    kind: text("kind")
+      .$type<"pull_request" | "merge" | "merge_check">()
+      .notNull(),
     revision: text("revision").notNull(),
     attempts: integer("attempts").default(0).notNull(),
     nextAttemptAt: timestamp("next_attempt_at", { mode: "date" })
